@@ -12,9 +12,11 @@ The app has two tabs.
 
 - your operating system
 - your computer's name
-- your local IPv4 address (found by looking up the computer's name)
+- your local IPv4 address: the one your computer actually uses on its network (the address behind its default route; finding it sends no traffic)
+- any other IPv4 addresses the computer has, such as VPN or virtual machine adapters
 - the Wi-Fi network you're connected to (SSID)
-- the signal strength, where the system reports it
+- the signal strength, where the system reports it (on Windows also in dBm)
+- the band and channel, the security type and the link speed, where the system reports them
 
 Press **Refresh information** to read everything again.
 
@@ -41,21 +43,29 @@ python main.py
 
 Use `py main.py` on Windows or `python3 main.py` on macOS and Linux if `python` isn't on your path.
 
+## Tests
+
+The network code lives in `netinfo.py`, apart from the window code in `main.py`, so it can be tested without opening a window. The tests use saved tool output, so they run on any platform:
+
+```sh
+python -m unittest discover -s tests
+```
+
 ## Platform notes
 
 The TCP checker and the computer name and address work the same everywhere. Wi-Fi details depend on a system tool for each platform:
 
 | Platform | Tool used | Wi-Fi name | Signal strength |
 | --- | --- | --- | --- |
-| Windows | `netsh wlan show interfaces` | Yes | Yes |
+| Windows | `netsh wlan show interfaces` | Yes | Yes, with band, channel, security and link speed |
 | macOS | `networksetup -getairportnetwork en0` | Yes | No |
-| Linux | `nmcli` (NetworkManager) | Yes | Yes (as a %) |
+| Linux | `nmcli` (NetworkManager) | Yes | Yes (as a %), with channel, security and rate |
 
 A few things to know:
 
 - **Windows:** the output is read by its English labels, so on Windows set to another language the Wi-Fi name and signal may show as unavailable.
 - **macOS:** the app assumes Wi-Fi is the `en0` interface, which is true on most Macs but not all. Newer macOS versions also limit access to the network name, so it may show as unavailable.
-- **Linux:** NetworkManager (`nmcli`) is needed for Wi-Fi details. On some distributions the address lookup returns a loopback address such as `127.0.1.1` rather than your network address.
+- **Linux:** NetworkManager (`nmcli`) is needed for Wi-Fi details.
 - If a tool is missing, times out or the device isn't on Wi-Fi, the app shows "Unavailable" instead of crashing.
 
 ## Planned
