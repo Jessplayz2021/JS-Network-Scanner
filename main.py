@@ -4,6 +4,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from netinfo import check_tcp_ports, get_local_info, get_wifi_details, parse_ports, primary_ipv4, users_os
+from devices import discover, sweep_network, wake_sweep
 from wifi_scan import channel_advice, scan_networks, signal_bars
 
 WIFI_COLUMNS = (
@@ -13,6 +14,13 @@ WIFI_COLUMNS = (
     ("channel", "Channel", 65),
     ("security", "Security", 170),
     ("aps", "APs", 45),
+)
+
+DEVICE_COLUMNS = (
+    ("ip", "Address", 110),
+    ("name", "Name", 120),
+    ("mac", "MAC address", 135),
+    ("notes", "Notes", 300),
 )
 
 
@@ -65,19 +73,22 @@ class NetworkTool(tk.Tk):
         header.pack(fill="x")
         tk.Label(header, text="JS SPEC  /  NETWORK TOOL", bg="#0c0e14", fg="#7bf3a2",
                  font=("Segoe UI", 20, "bold")).pack(anchor="w")
-        tk.Label(header, text="Your connection, nearby Wi-Fi networks and targeted TCP checks",
+        tk.Label(header, text="Your connection, nearby Wi-Fi, devices on your network and TCP checks",
                  bg="#0c0e14", fg="#aeb6c6", font=("Segoe UI", 10)).pack(anchor="w")
 
         self.notebook = ttk.Notebook(self)
         self.notebook.pack(fill="both", expand=True, padx=22, pady=(0, 10))
         self.info_tab = ttk.Frame(self.notebook, padding=22)
         self.wifi_tab = ttk.Frame(self.notebook, padding=22)
+        self.devices_tab = ttk.Frame(self.notebook, padding=22)
         self.check_tab = ttk.Frame(self.notebook, padding=22)
         self.notebook.add(self.info_tab, text="My connection")
         self.notebook.add(self.wifi_tab, text="Nearby Wi-Fi")
+        self.notebook.add(self.devices_tab, text="Devices")
         self.notebook.add(self.check_tab, text="TCP checker")
         self.build_info_tab()
         self.build_wifi_tab()
+        self.build_devices_tab()
         self.build_check_tab()
 
         tk.Label(self, text="Use only on systems you own or are authorized to test  •  No data is uploaded",
@@ -194,6 +205,97 @@ class NetworkTool(tk.Tk):
         self.wifi_advice.configure(text=channel_advice(networks) if networks else "")
         self.wifi_button.configure(state="normal")
 
+    def build_devices_tab(self):
+        ttk.Label(self.devices_tab, text="Devices on my network", style="Heading.TLabel").pack(anchor="w", pady=(0, 8))
+        ttk.Label(self.devices_tab, wraplength=640, text=(
+            "Find devices lists what this computer already knows about from its neighbour (ARP) table, "
+            "without sending anything. A wake-up sweep pings each address on your own private network "
+            "once, so quiet devices show up too. Only sweep networks you own or manage.")).pack(anchor="w", pady=(0, 12))
+        controls = ttk.Frame(self.devices_tab)
+        controls.pack(fill="x", pady=(0, 10))
+        self.devices_button = ttk.Button(controls, text="Find devices", command=self.start_devices)
+        self.devices_button.pack(side="left")
+        self.sweep_button = ttk.Button(controls, text="Wake-up sweep", command=self.start_sweep)
+        self.sweep_button.pack(side="left", padx=(10, 0))
+        self.devices_status = ttk.Label(controls, text="Press Find devices to list them.", style="Muted.TLabel")
+        self.devices_status.pack(side="left", padx=14)
+
+        table = ttk.Frame(self.devices_tab)
+        table.pack(fill="both", expand=True)
+        self.devices_tree = ttk.Treeview(table, columns=[c[0] for c in DEVICE_COLUMNS], show="headings", height=9,
+                                         selectmode="browse")
+        for key, title, width in DEVICE_COLUMNS:
+            self.devices_tree.heading(key, text=title)
+            self.devices_tree.column(key, width=width, minwidth=60, stretch=key in ("name", "notes"), anchor="w")
+        self.devices_tree.tag_configure("me", foreground="#7bf3a2")
+        self.devices_tree.tag_configure("router", foreground="#8cc8ff")
+        scroll = ttk.Scrollbar(table, orient="vertical", command=self.devices_tree.yview)
+        self.devices_tree.configure(yscrollcommand=scroll.set)
+        self.devices_tree.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
+        self.devices_tree.bind("<Double-1>", self.check_selected_device)
+        self.devices_tree.bind("<Return>", self.check_selected_device)
+        ttk.Label(self.devices_tab, text="Double-click a device (or select it and press Enter) to check its ports.",
+                  style="Muted.TLabel").pack(anchor="w", pady=(10, 0))
+        self.devices_found = []
+
+    def check_selected_device(self, _event=None):
+        selected = self.devices_tree.selection()
+        if not selected:
+            return
+        address = self.devices_tree.item(selected[0], "values")[0]
+        self.host_entry.delete(0, "end")
+        self.host_entry.insert(0, address)
+        self.notebook.select(self.check_tab)
+        self.ports_entry.focus_set()
+
+    def set_device_buttons(self, state):
+        self.devices_button.configure(state=state)
+        self.sweep_button.configure(state=state)
+
+    def start_devices(self):
+        self.set_device_buttons("disabled")
+        self.devices_status.configure(text="Reading the neighbour table...")
+        threading.Thread(target=self.devices_worker, args=(False,), daemon=True).start()
+
+    def start_sweep(self):
+        network = sweep_network(primary_ipv4())
+        if network is None:
+            messagebox.showinfo("Wake-up sweep", "A sweep only runs on a private home or office network "
+                                "(such as 192.168.x.x or 10.x.x.x), and this computer isn't on one right now.")
+            return
+        if not messagebox.askyesno("Wake-up sweep", f"This pings each of the 254 addresses in {network} once.\n\n"
+                                   "Only do this on a network you own or manage. Go ahead?"):
+            return
+        self.set_device_buttons("disabled")
+        self.devices_status.configure(text=f"Sweeping {network}...")
+        threading.Thread(target=self.devices_worker, args=(True, network), daemon=True).start()
+
+    def devices_worker(self, sweep, network=None):
+        answered = None
+        if sweep:
+            answered = wake_sweep(network, users_os,
+                                  progress=lambda done, total: self.worker_results.put(("sweep", done, total)))
+        found, message = discover(primary_ipv4(), users_os)
+        self.worker_results.put(("devices", found, message, answered))
+
+    def show_devices(self, found, message, answered):
+        self.devices_found = found
+        self.devices_tree.delete(*self.devices_tree.get_children())
+        for device in found:
+            notes = device["notes"]
+            tags = ("me",) if "This computer" in notes else ("router",) if notes and notes[0].startswith("Router") else ()
+            self.devices_tree.insert("", "end", tags=tags, values=(
+                device["ip"], device["name"] or "", device["mac"] or "", "; ".join(notes)))
+        if message:
+            text = message
+        else:
+            text = f"{len(found)} devices, including this computer."
+        if answered is not None:
+            text = f"{answered} answered the sweep. " + text
+        self.devices_status.configure(text=text)
+        self.set_device_buttons("normal")
+
     def build_check_tab(self):
         ttk.Label(self.check_tab, text="Targeted TCP checker", style="Heading.TLabel").pack(anchor="w", pady=(0, 8))
         ttk.Label(self.check_tab, text="Checks specific ports on one host you have permission to test.",
@@ -267,6 +369,10 @@ class NetworkTool(tk.Tk):
                     self.security_value.configure(text=wifi.get("security") or "Unavailable")
                     self.link_value.configure(text=wifi.get("link") or "Unavailable")
                     self.refresh_button.configure(state="normal")
+                elif result[0] == "sweep":
+                    self.devices_status.configure(text=f"Sweeping... {result[1]} of {result[2]} addresses")
+                elif result[0] == "devices":
+                    self.show_devices(result[1], result[2], result[3])
                 elif result[0] == "wifi":
                     self.show_wifi(result[1], result[2])
                 elif result[0] == "check":
