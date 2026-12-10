@@ -1,12 +1,12 @@
 # JS Network Scanner
 
-A small desktop network tool written in Python. It shows the details of your current connection and checks whether specific TCP ports are open on a host you choose. The window is titled **JS Spec | Network Tool**.
+A small desktop network tool written in Python. It shows the details of your current connection, lists the Wi-Fi networks around you and checks whether specific TCP ports are open on a host you choose. The window is titled **JS Spec | Network Tool**.
 
-**Status: in progress.** The connection overview and TCP checker work today. Scanning for nearby Wi-Fi networks and discovering devices on the local network are planned but not built yet.
+**Status: in progress.** The connection overview, nearby Wi-Fi list and TCP checker work today. Discovering devices on the local network is planned but not built yet.
 
 ## What it does
 
-The app has two tabs.
+The app has three tabs.
 
 **My connection** shows:
 
@@ -19,6 +19,14 @@ The app has two tabs.
 - the band and channel, the security type and the link speed, where the system reports them
 
 Press **Refresh information** to read everything again.
+
+**Nearby Wi-Fi** lists the networks your Wi-Fi adapter heard in its last scan, strongest first:
+
+- the network name (or "hidden network"), its signal as a % with bars, its band(s) and channel, and how many access points (APs) broadcast it
+- its security, with **open networks (no password)** in red and **weak security** (WEP, WPA1 or TKIP-only) in amber, in words as well as colour
+- a line of 2.4 GHz channel advice: which of the non-overlapping channels 1, 6 and 11 is busiest, and which is least used, if you want to move your own router
+
+Click a column heading to sort by it. The list comes from the operating system's own last scan, so the app sends nothing itself.
 
 **TCP checker** tests up to 20 ports (comma-separated, for example `22,80,443`) on one host name or IPv4 address. Each port is tried once, with a 1.5-second timeout, and reported as:
 
@@ -55,11 +63,21 @@ python -m unittest discover -s tests
 
 The TCP checker and the computer name and address work the same everywhere. Wi-Fi details depend on a system tool for each platform:
 
+### My connection
+
 | Platform | Tool used | Wi-Fi name | Signal strength |
 | --- | --- | --- | --- |
 | Windows | `netsh wlan show interfaces` | Yes | Yes, with band, channel, security and link speed |
 | macOS | `networksetup -getairportnetwork en0` | Yes | No |
 | Linux | `nmcli` (NetworkManager) | Yes | Yes (as a %), with channel, security and rate |
+
+### Nearby Wi-Fi
+
+| Platform | Tool used | Notes |
+| --- | --- | --- |
+| Windows | `netsh wlan show networks mode=bssid` | Windows 11 only lists networks when Location is on (Settings > Privacy & security > Location, with desktop apps allowed). The app says so if that's why the list is empty. |
+| macOS | `system_profiler SPAirPortDataType` | Best effort, not yet tried on a real Mac. Newer macOS may hide network names without Location access. |
+| Linux | `nmcli` (NetworkManager) | Signal as a %; band from the frequency, including 6 GHz. |
 
 A few things to know:
 
@@ -70,7 +88,6 @@ A few things to know:
 
 ## Planned
 
-- Scanning for nearby Wi-Fi networks
 - Discovering devices on the local network
 - Better cross-platform Wi-Fi detection
 
