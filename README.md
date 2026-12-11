@@ -1,12 +1,12 @@
 # JS Network Scanner
 
-A small desktop network tool written in Python. It shows the details of your current connection, lists the Wi-Fi networks around you and checks whether specific TCP ports are open on a host you choose. The window is titled **JS Spec | Network Tool**.
+A small desktop network tool written in Python. It shows the details of your current connection, lists the Wi-Fi networks around you and the devices on your own network, and checks whether specific TCP ports are open on a host you choose. The window is titled **JS Spec | Network Tool**.
 
-**Status: in progress.** The connection overview, nearby Wi-Fi list and TCP checker work today. Discovering devices on the local network is planned but not built yet.
+**Status: in progress.** The connection overview, nearby Wi-Fi list, device list and TCP checker all work today.
 
 ## What it does
 
-The app has three tabs.
+The app has four tabs.
 
 **My connection** shows:
 
@@ -27,6 +27,13 @@ Press **Refresh information** to read everything again.
 - a line of 2.4 GHz channel advice: which of the non-overlapping channels 1, 6 and 11 is busiest, and which is least used, if you want to move your own router
 
 Click a column heading to sort by it. The list comes from the operating system's own last scan, so the app sends nothing itself.
+
+**Devices** lists the devices on your own network:
+
+- **Find devices** reads this computer's neighbour (ARP) table: devices it has recently talked to or heard from. This sends nothing.
+- **Wake-up sweep** pings each of the 254 addresses on your network once, then reads the table again, so quiet devices show up too. It asks first, and it only runs on a private home or office network (`192.168.x.x`, `10.x.x.x`, `172.16-31.x.x`) and only on the /24 around this computer. It won't sweep public addresses or VPN ranges.
+- Each device shows its address, its name where your network gives one, its MAC address, and notes: your router (the default gateway), this computer, and **private MACs**, the random addresses phones and laptops use for privacy.
+- Double-click a device (or select it and press Enter) to send its address to the TCP checker.
 
 **TCP checker** tests up to 20 ports (comma-separated, for example `22,80,443`) on one host name or IPv4 address. Each port is tried once, with a 1.5-second timeout, and reported as:
 
@@ -79,6 +86,16 @@ The TCP checker and the computer name and address work the same everywhere. Wi-F
 | macOS | `system_profiler SPAirPortDataType` | Best effort, not yet tried on a real Mac. Newer macOS may hide network names without Location access. |
 | Linux | `nmcli` (NetworkManager) | Signal as a %; band from the frequency, including 6 GHz. |
 
+### Devices
+
+| Platform | Neighbour table | Default gateway | Ping |
+| --- | --- | --- | --- |
+| Windows | `arp -a` | `route print -4 0.0.0.0` | `ping -n 1 -w 600` |
+| macOS | `arp -a -n` | `route -n get default` | `ping -c 1 -t 1` |
+| Linux | `ip -4 neigh` | `ip -4 route show default` | `ping -c 1 -W 1` |
+
+A ping only counts as an answer when a real reply (with a TTL) comes back. Many devices (and Windows PCs by default) don't answer pings but still appear in the table after the sweep. Names come from reverse DNS and many home routers don't provide them, so the Name column is often blank.
+
 A few things to know:
 
 - **Windows:** the output is read by its English labels, so on Windows set to another language the Wi-Fi name and signal may show as unavailable.
@@ -88,7 +105,7 @@ A few things to know:
 
 ## Planned
 
-- Discovering devices on the local network
+- Device makers from the MAC address (needs an offline vendor list)
 - Better cross-platform Wi-Fi detection
 
 ## Responsible use
