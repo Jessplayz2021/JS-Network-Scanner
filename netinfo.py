@@ -20,14 +20,18 @@ def detect_os():
 users_os = detect_os()
 
 
-def run_tool(args, timeout=10):
-    """Runs a system tool and returns its output, or None if it is missing, fails or times out."""
+def run_tool(args, timeout=10, ok_only=True):
+    """Runs a system tool and returns its output, or None if it is missing or times out.
+
+    With ok_only (the default) a non-zero exit code also gives None. Without it, the output is
+    returned anyway, so a caller can explain the tool's own error message.
+    """
     try:
         result = subprocess.run(args, capture_output=True, text=True, errors="replace", timeout=timeout)
     except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
         return None
     if result.returncode != 0:
-        return None
+        return None if ok_only else (result.stdout or "") + (result.stderr or "")
     return result.stdout
 
 

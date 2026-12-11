@@ -4,6 +4,16 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from netinfo import check_tcp_ports, get_local_info, get_wifi_details, parse_ports, primary_ipv4, users_os
+from wifi_scan import channel_advice, scan_networks, signal_bars
+
+WIFI_COLUMNS = (
+    ("ssid", "Network", 170),
+    ("signal", "Signal", 110),
+    ("band", "Band", 95),
+    ("channel", "Channel", 65),
+    ("security", "Security", 170),
+    ("aps", "APs", 45),
+)
 
 
 class NetworkTool(tk.Tk):
@@ -39,21 +49,35 @@ class NetworkTool(tk.Tk):
         theme.configure("TEntry", fieldbackground="#0c0e14", foreground="#f7f9fc", insertcolor="#7bf3a2",
                         bordercolor="#262c3a", lightcolor="#262c3a", darkcolor="#262c3a", padding=6)
         theme.map("TEntry", bordercolor=[("focus", "#7bf3a2")], lightcolor=[("focus", "#7bf3a2")])
+        theme.configure("Treeview", background="#0c0e14", fieldbackground="#0c0e14", foreground="#f7f9fc",
+                        bordercolor="#262c3a", lightcolor="#0c0e14", darkcolor="#0c0e14", rowheight=26,
+                        font=("Segoe UI", 10))
+        theme.map("Treeview", background=[("selected", "#24324a")], foreground=[("selected", "#f7f9fc")])
+        theme.configure("Treeview.Heading", background="#11151d", foreground="#aeb6c6", relief="flat",
+                        bordercolor="#262c3a", lightcolor="#11151d", darkcolor="#11151d", font=("Segoe UI", 10, "bold"))
+        theme.map("Treeview.Heading", background=[("active", "#1a2030")], foreground=[("active", "#7bf3a2")])
+        theme.configure("Muted.TLabel", foreground="#aeb6c6")
+        theme.configure("Vertical.TScrollbar", background="#262c3a", troughcolor="#0c0e14", bordercolor="#0c0e14",
+                        lightcolor="#262c3a", darkcolor="#262c3a", arrowcolor="#aeb6c6")
+        theme.map("Vertical.TScrollbar", background=[("active", "#34405a")])
 
         header = tk.Frame(self, bg="#0c0e14", padx=24, pady=18)
         header.pack(fill="x")
         tk.Label(header, text="JS SPEC  /  NETWORK TOOL", bg="#0c0e14", fg="#7bf3a2",
                  font=("Segoe UI", 20, "bold")).pack(anchor="w")
-        tk.Label(header, text="Wi-Fi details and targeted TCP connectivity checks",
+        tk.Label(header, text="Your connection, nearby Wi-Fi networks and targeted TCP checks",
                  bg="#0c0e14", fg="#aeb6c6", font=("Segoe UI", 10)).pack(anchor="w")
 
         self.notebook = ttk.Notebook(self)
         self.notebook.pack(fill="both", expand=True, padx=22, pady=(0, 10))
         self.info_tab = ttk.Frame(self.notebook, padding=22)
+        self.wifi_tab = ttk.Frame(self.notebook, padding=22)
         self.check_tab = ttk.Frame(self.notebook, padding=22)
         self.notebook.add(self.info_tab, text="My connection")
+        self.notebook.add(self.wifi_tab, text="Nearby Wi-Fi")
         self.notebook.add(self.check_tab, text="TCP checker")
         self.build_info_tab()
+        self.build_wifi_tab()
         self.build_check_tab()
 
         tk.Label(self, text="Use only on systems you own or are authorized to test  •  No data is uploaded",
@@ -84,6 +108,91 @@ class NetworkTool(tk.Tk):
         value = ttk.Label(frame, text="Loading...", wraplength=380)
         value.pack(side="left", fill="x", expand=True)
         return value
+
+    def build_wifi_tab(self):
+        ttk.Label(self.wifi_tab, text="Nearby Wi-Fi networks", style="Heading.TLabel").pack(anchor="w", pady=(0, 8))
+        ttk.Label(self.wifi_tab, wraplength=640, text=(
+            "The networks your Wi-Fi adapter heard in its last scan, strongest first. Open networks "
+            "(no password) and weak security are marked. Click a column heading to sort.")).pack(anchor="w", pady=(0, 12))
+        controls = ttk.Frame(self.wifi_tab)
+        controls.pack(fill="x", pady=(0, 10))
+        self.wifi_button = ttk.Button(controls, text="Scan for networks", command=self.start_wifi_scan)
+        self.wifi_button.pack(side="left")
+        self.wifi_status = ttk.Label(controls, text="Press Scan to list networks.", style="Muted.TLabel")
+        self.wifi_status.pack(side="left", padx=14)
+
+        table = ttk.Frame(self.wifi_tab)
+        table.pack(fill="both", expand=True)
+        self.wifi_tree = ttk.Treeview(table, columns=[c[0] for c in WIFI_COLUMNS], show="headings", height=8,
+                                      selectmode="browse")
+        for key, title, width in WIFI_COLUMNS:
+            self.wifi_tree.heading(key, text=title, command=lambda k=key: self.sort_wifi(k))
+            self.wifi_tree.column(key, width=width, minwidth=60, stretch=key in ("ssid", "security"),
+                                  anchor="w" if key in ("ssid", "security", "signal") else "center")
+        self.wifi_tree.tag_configure("open", foreground="#ff8a80")
+        self.wifi_tree.tag_configure("weak", foreground="#ffd27a")
+        scroll = ttk.Scrollbar(table, orient="vertical", command=self.wifi_tree.yview)
+        self.wifi_tree.configure(yscrollcommand=scroll.set)
+        self.wifi_tree.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
+        self.wifi_advice = ttk.Label(self.wifi_tab, text="", wraplength=640, style="Muted.TLabel")
+        self.wifi_advice.pack(anchor="w", pady=(10, 0))
+        self.wifi_networks = []
+        self.wifi_sort = ("signal", True)
+
+    def start_wifi_scan(self):
+        self.wifi_button.configure(state="disabled")
+        self.wifi_status.configure(text="Scanning...")
+        threading.Thread(target=self.wifi_worker, daemon=True).start()
+
+    def wifi_worker(self):
+        networks, message = scan_networks(users_os)
+        self.worker_results.put(("wifi", networks, message))
+
+    def sort_wifi(self, key):
+        current, descending = self.wifi_sort
+        self.wifi_sort = (key, not descending if key == current else key in ("signal", "aps"))
+        self.fill_wifi_tree()
+
+    def fill_wifi_tree(self):
+        key, descending = self.wifi_sort
+
+        def sort_value(net):
+            value = net.get(key)
+            if key == "channel":
+                return int(value) if str(value).isdecimal() else -1
+            if key in ("signal", "aps"):
+                return value if value is not None else -1
+            if key == "security":
+                return net["rating_text"].lower()
+            return str(value or "").lower()
+
+        self.wifi_tree.delete(*self.wifi_tree.get_children())
+        for net in sorted(self.wifi_networks, key=sort_value, reverse=descending):
+            band = net["band"] or "?"
+            if len(net["bands"]) > 1:
+                band = " + ".join(b.replace(" GHz", "") for b in net["bands"]) + " GHz"
+            tags = (net["rating"],) if net["rating"] in ("open", "weak") else ()
+            self.wifi_tree.insert("", "end", tags=tags, values=(
+                net["ssid"], signal_bars(net["signal"]), band, net["channel"] or "?",
+                net["rating_text"], net["aps"]))
+        for column, title, _ in WIFI_COLUMNS:
+            arrow = (" \u25bc" if descending else " \u25b2") if column == key else ""
+            self.wifi_tree.heading(column, text=title + arrow)
+
+    def show_wifi(self, networks, message):
+        self.wifi_networks = networks
+        self.fill_wifi_tree()
+        flagged = sum(1 for net in networks if net["rating"] in ("open", "weak"))
+        if message:
+            self.wifi_status.configure(text=message)
+        else:
+            summary = f"{len(networks)} network{'s' if len(networks) != 1 else ''} found"
+            if flagged:
+                summary += f", {flagged} with no or weak security"
+            self.wifi_status.configure(text=summary + ".")
+        self.wifi_advice.configure(text=channel_advice(networks) if networks else "")
+        self.wifi_button.configure(state="normal")
 
     def build_check_tab(self):
         ttk.Label(self.check_tab, text="Targeted TCP checker", style="Heading.TLabel").pack(anchor="w", pady=(0, 8))
@@ -158,6 +267,8 @@ class NetworkTool(tk.Tk):
                     self.security_value.configure(text=wifi.get("security") or "Unavailable")
                     self.link_value.configure(text=wifi.get("link") or "Unavailable")
                     self.refresh_button.configure(state="normal")
+                elif result[0] == "wifi":
+                    self.show_wifi(result[1], result[2])
                 elif result[0] == "check":
                     _, host, address, results = result
                     lines = [f"Host: {host}" + (f" ({address})" if address else ""), ""]
