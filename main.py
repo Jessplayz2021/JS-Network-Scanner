@@ -1,157 +1,17 @@
-import platform
 import queue
-import socket
-import subprocess
 import threading
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-
-# --- Original OS / Wi-Fi detection, retained and made GUI-friendly ---
-def detect_os():
-    return platform.system()
-
-
-users_os = detect_os()
-
-
-def get_wifi_info(users_os):
-    ssid = None
-    signal_strength = None
-
-    if users_os == "Windows":
-        try:
-            result_windows = subprocess.run(
-                ["netsh", "wlan", "show", "interfaces"],
-                capture_output=True,
-                text=True,
-                errors="replace",
-                timeout=10,
-            )
-            if result_windows.returncode != 0:
-                return None, None
-
-            output = result_windows.stdout
-            for line in output.splitlines():
-                stripped = line.strip()
-                if stripped.startswith("SSID ") and ":" in stripped:
-                    ssid = stripped.split(":", 1)[1].strip()
-                elif stripped.startswith("Signal") and ":" in stripped:
-                    signal_strength = stripped.split(":", 1)[1].strip()
-        except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
-            return None, None
-
-    elif users_os == "Darwin":
-        try:
-            result_Darwin = subprocess.run(
-                ["networksetup", "-getairportnetwork", "en0"],
-                capture_output=True,
-                text=True,
-                errors="replace",
-                timeout=10,
-            )
-            if result_Darwin.returncode != 0:
-                return None, None
-
-            output = result_Darwin.stdout
-            for line in output.splitlines():
-                if line.strip().startswith("Current Wi-Fi Network:"):
-                    ssid = line.split(":", 1)[1].strip()
-        except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
-            return None, None
-
-    elif users_os == "Linux":
-        try:
-            result_linux = subprocess.run(
-                ["nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL", "device", "wifi", "list"],
-                capture_output=True,
-                text=True,
-                errors="replace",
-                timeout=10,
-            )
-            if result_linux.returncode != 0:
-                return None, None
-
-            output = result_linux.stdout
-            for line in output.splitlines():
-                fields = split_nmcli_fields(line)
-                if len(fields) >= 3 and fields[0] == "*":
-                    ssid = fields[1]
-                    signal_strength = f"{fields[2]}%" if fields[2] else None
-                    break
-        except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
-            return None, None
-
-    return ssid, signal_strength
-
-
-def split_nmcli_fields(line):
-    fields, current, escaped = [], [], False
-    for char in line:
-        if escaped:
-            current.append(char)
-            escaped = False
-        elif char == "\\":
-            escaped = True
-        elif char == ":":
-            fields.append("".join(current))
-            current = []
-        else:
-            current.append(char)
-    if escaped:
-        current.append("\\")
-    fields.append("".join(current))
-    return fields
-
-
-def get_local_info():
-    hostname = socket.gethostname()
-    try:
-        addresses = sorted({result[4][0] for result in socket.getaddrinfo(
-            hostname, None, family=socket.AF_INET
-        )})
-    except OSError:
-        addresses = []
-    return hostname, addresses
-
-
-def parse_ports(text):
-    raw = [piece.strip() for piece in text.split(",")]
-    if not raw or any(not piece.isdecimal() for piece in raw):
-        raise ValueError("Enter port numbers separated by commas (for example: 22,80,443).")
-    ports = list(dict.fromkeys(int(piece) for piece in raw))
-    if len(ports) > 20 or any(not 1 <= port <= 65535 for port in ports):
-        raise ValueError("Choose up to 20 distinct ports between 1 and 65535.")
-    return ports
-
-
-def check_tcp_ports(host, ports):
-    try:
-        address = socket.gethostbyname(host)
-    except socket.gaierror as exc:
-        return [(None, f"Could not resolve {host}: {exc}")], None
-
-    results = []
-    for port in ports:
-        try:
-            with socket.create_connection((address, port), timeout=1.5):
-                status = "OPEN (TCP connection succeeded)"
-        except (socket.timeout, TimeoutError):
-            status = "No response (filtered or timed out)"
-        except ConnectionRefusedError:
-            status = "CLOSED (connection refused)"
-        except OSError as exc:
-            status = f"Connection failed ({exc.strerror or str(exc)})"
-        results.append((port, status))
-    return results, address
+from netinfo import check_tcp_ports, get_local_info, get_wifi_details, parse_ports, primary_ipv4, users_os
 
 
 class NetworkTool(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("JS Spec | Network Tool")
-        self.geometry("760x600")
-        self.minsize(600, 490)
+        self.geometry("780x700")
+        self.minsize(620, 600)
         self.configure(bg="#0c0e14")
         self.worker_results = queue.Queue()
 
@@ -160,9 +20,25 @@ class NetworkTool(tk.Tk):
         theme.configure("TFrame", background="#151922")
         theme.configure("TLabel", background="#151922", foreground="#f7f9fc", font=("Segoe UI", 10))
         theme.configure("Heading.TLabel", background="#151922", foreground="#7bf3a2", font=("Segoe UI", 16, "bold"))
-        theme.configure("TButton", padding=8, font=("Segoe UI", 10, "bold"))
-        theme.configure("TNotebook", background="#0c0e14", borderwidth=0)
-        theme.configure("TNotebook.Tab", padding=(18, 10))
+        theme.configure("TButton", padding=8, font=("Segoe UI", 10, "bold"), background="#7bf3a2",
+                        foreground="#0c0e14", bordercolor="#7bf3a2", lightcolor="#7bf3a2", darkcolor="#7bf3a2")
+        theme.map("TButton",
+                  background=[("disabled", "#2a3140"), ("active", "#a6f8c1")],
+                  foreground=[("disabled", "#8a93a6")],
+                  bordercolor=[("disabled", "#2a3140")])
+        theme.configure("TNotebook", background="#0c0e14", borderwidth=0, bordercolor="#262c3a",
+                        lightcolor="#151922", darkcolor="#151922")
+        theme.configure("TNotebook.Tab", padding=(18, 10), background="#11151d", foreground="#aeb6c6",
+                        bordercolor="#262c3a", lightcolor="#11151d", darkcolor="#11151d")
+        theme.map("TNotebook.Tab",
+                  background=[("selected", "#151922"), ("active", "#1a2030")],
+                  foreground=[("selected", "#7bf3a2")],
+                  lightcolor=[("selected", "#151922")],
+                  padding=[("selected", (18, 10))],
+                  expand=[("selected", (0, 0, 0, 0))])
+        theme.configure("TEntry", fieldbackground="#0c0e14", foreground="#f7f9fc", insertcolor="#7bf3a2",
+                        bordercolor="#262c3a", lightcolor="#262c3a", darkcolor="#262c3a", padding=6)
+        theme.map("TEntry", bordercolor=[("focus", "#7bf3a2")], lightcolor=[("focus", "#7bf3a2")])
 
         header = tk.Frame(self, bg="#0c0e14", padx=24, pady=18)
         header.pack(fill="x")
@@ -189,17 +65,21 @@ class NetworkTool(tk.Tk):
         ttk.Label(self.info_tab, text="Connection overview", style="Heading.TLabel").pack(anchor="w", pady=(0, 18))
         self.os_value = self.add_info_row("Operating system")
         self.host_value = self.add_info_row("Computer name")
-        self.ip_value = self.add_info_row("Local IPv4 (hostname lookup)")
+        self.ip_value = self.add_info_row("Local IPv4 address")
+        self.other_ips_value = self.add_info_row("Other IPv4 addresses")
         self.ssid_value = self.add_info_row("Wi-Fi network (SSID)")
         self.signal_value = self.add_info_row("Signal strength")
+        self.band_value = self.add_info_row("Band and channel")
+        self.security_value = self.add_info_row("Security")
+        self.link_value = self.add_info_row("Link speed")
         self.refresh_button = ttk.Button(self.info_tab, text="Refresh information", command=self.refresh_info)
-        self.refresh_button.pack(anchor="w", pady=22)
-        ttk.Label(self.info_tab, text="SSID detection depends on Wi-Fi hardware, system tools and OS language.",
+        self.refresh_button.pack(anchor="w", pady=18)
+        ttk.Label(self.info_tab, text="Wi-Fi details depend on Wi-Fi hardware, system tools and OS language.",
                   wraplength=570).pack(anchor="w")
 
     def add_info_row(self, caption):
         frame = ttk.Frame(self.info_tab)
-        frame.pack(fill="x", pady=6)
+        frame.pack(fill="x", pady=4)
         ttk.Label(frame, text=f"{caption}:", width=29).pack(side="left")
         value = ttk.Label(frame, text="Loading...", wraplength=380)
         value.pack(side="left", fill="x", expand=True)
@@ -230,9 +110,9 @@ class NetworkTool(tk.Tk):
         threading.Thread(target=self.info_worker, daemon=True).start()
 
     def info_worker(self):
-        ssid, strength = get_wifi_info(users_os)
+        wifi = get_wifi_details(users_os)
         hostname, addresses = get_local_info()
-        self.worker_results.put(("info", users_os, hostname, addresses, ssid, strength))
+        self.worker_results.put(("info", users_os, hostname, primary_ipv4(), addresses, wifi))
 
     def start_check(self):
         host = self.host_entry.get().strip()
@@ -263,12 +143,20 @@ class NetworkTool(tk.Tk):
             while True:
                 result = self.worker_results.get_nowait()
                 if result[0] == "info":
-                    _, os_name, hostname, addresses, ssid, strength = result
+                    _, os_name, hostname, primary, addresses, wifi = result
+                    others = [address for address in addresses if address != primary]
                     self.os_value.configure(text=os_name)
                     self.host_value.configure(text=hostname)
-                    self.ip_value.configure(text=", ".join(addresses) if addresses else "Unavailable")
-                    self.ssid_value.configure(text=ssid or "Unavailable / not connected")
-                    self.signal_value.configure(text=strength or "Unavailable")
+                    self.ip_value.configure(text=primary or "Unavailable (no network route)")
+                    self.other_ips_value.configure(text=", ".join(others) if others else "None")
+                    self.ssid_value.configure(text=wifi.get("ssid") or "Unavailable / not connected")
+                    self.signal_value.configure(text=wifi.get("signal") or "Unavailable")
+                    band = " / channel ".join(v for v in (wifi.get("band"), wifi.get("channel")) if v)
+                    if wifi.get("channel") and not wifi.get("band"):
+                        band = f"Channel {wifi['channel']}"
+                    self.band_value.configure(text=band or "Unavailable")
+                    self.security_value.configure(text=wifi.get("security") or "Unavailable")
+                    self.link_value.configure(text=wifi.get("link") or "Unavailable")
                     self.refresh_button.configure(state="normal")
                 elif result[0] == "check":
                     _, host, address, results = result
