@@ -1,12 +1,12 @@
 # JS Network Scanner
 
-A small desktop network tool written in Python. It shows the details of your current connection, lists the Wi-Fi networks around you and the devices on your own network, and checks whether specific TCP ports are open on a host you choose. The window is titled **JS Spec | Network Tool**.
+A small desktop network tool written in Python. It shows the details of your current connection and checks its health, lists the Wi-Fi networks around you and the devices on your own network, and checks whether specific TCP ports are open on a host you choose. The window is titled **JS Spec | Network Tool**.
 
-**Status: in progress.** The connection overview, nearby Wi-Fi list, device list and TCP checker all work today.
+**Status: in progress.** The connection overview, health check, nearby Wi-Fi list, device list, TCP checker and report all work today.
 
 ## What it does
 
-The app has four tabs.
+The app has five tabs.
 
 **My connection** shows:
 
@@ -19,6 +19,16 @@ The app has four tabs.
 - the band and channel, the security type and the link speed, where the system reports them
 
 Press **Refresh information** to read everything again.
+
+**Health** checks your connection end to end and says where a problem most likely is:
+
+- your router (the default gateway) and your DNS servers
+- whether the router answers: 4 pings, with the average time and any lost pings
+- whether the internet answers: 4 pings to `1.1.1.1`
+- how long a name lookup takes (`example.com`)
+- a one-line verdict, for example "Your router answers but the internet doesn't. The problem is most likely your broadband connection or provider, not this computer."
+
+Under it, **Copy report** and **Save report...** give you everything the app has found so far as plain text: connection, health, nearby networks, devices and the last TCP check. That's handy for your notes or a help request. MAC addresses are left out unless you tick **Include MAC addresses**. The report can include your network's name and device addresses, so share it only with people you trust.
 
 **Nearby Wi-Fi** lists the networks your Wi-Fi adapter heard in its last scan, strongest first:
 
@@ -85,6 +95,16 @@ The TCP checker and the computer name and address work the same everywhere. Wi-F
 | Windows | `netsh wlan show networks mode=bssid` | Windows 11 only lists networks when Location is on (Settings > Privacy & security > Location, with desktop apps allowed). The app says so if that's why the list is empty. |
 | macOS | `system_profiler SPAirPortDataType` | Best effort, not yet tried on a real Mac. Newer macOS may hide network names without Location access. |
 | Linux | `nmcli` (NetworkManager) | Signal as a %; band from the frequency, including 6 GHz. |
+
+### Health
+
+| Platform | Pings | DNS servers |
+| --- | --- | --- |
+| Windows | `ping -n 4 -w 1000` | `ipconfig /all`, for the adapter with your address |
+| macOS | `ping -c 4 -W 1000` | `scutil --dns` |
+| Linux | `ping -c 4 -W 1` | `/etc/resolv.conf` |
+
+Windows ping output is read by its English labels, like `netsh`. Some routers ignore pings: if the internet answers but the router doesn't, the verdict says that's usually fine.
 
 ### Devices
 

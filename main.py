@@ -1,10 +1,12 @@
 import queue
 import threading
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import filedialog, messagebox, ttk
 
 from netinfo import check_tcp_ports, get_local_info, get_wifi_details, parse_ports, primary_ipv4, users_os
-from devices import discover, sweep_network, wake_sweep
+from devices import default_gateway, discover, sweep_network, wake_sweep
+from health import INTERNET_HOST, run_checks
+from report import build_report
 from wifi_scan import channel_advice, scan_networks, signal_bars
 
 WIFI_COLUMNS = (
@@ -15,6 +17,13 @@ WIFI_COLUMNS = (
     ("security", "Security", 170),
     ("aps", "APs", 45),
 )
+
+RATING_STYLE = {
+    "good": ("\u2713", "#7bf3a2"),
+    "slow": ("!", "#ffd27a"),
+    "lossy": ("!", "#ffd27a"),
+    "failed": ("\u2717", "#ff8a80"),
+}
 
 DEVICE_COLUMNS = (
     ("ip", "Address", 110),
@@ -28,8 +37,8 @@ class NetworkTool(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("JS Spec | Network Tool")
-        self.geometry("780x700")
-        self.minsize(620, 600)
+        self.geometry("800x730")
+        self.minsize(640, 640)
         self.configure(bg="#0c0e14")
         self.worker_results = queue.Queue()
 
@@ -73,20 +82,25 @@ class NetworkTool(tk.Tk):
         header.pack(fill="x")
         tk.Label(header, text="JS SPEC  /  NETWORK TOOL", bg="#0c0e14", fg="#7bf3a2",
                  font=("Segoe UI", 20, "bold")).pack(anchor="w")
-        tk.Label(header, text="Your connection, nearby Wi-Fi, devices on your network and TCP checks",
+        tk.Label(header, text="Your connection and its health, nearby Wi-Fi, devices on your network and TCP checks",
                  bg="#0c0e14", fg="#aeb6c6", font=("Segoe UI", 10)).pack(anchor="w")
 
         self.notebook = ttk.Notebook(self)
         self.notebook.pack(fill="both", expand=True, padx=22, pady=(0, 10))
         self.info_tab = ttk.Frame(self.notebook, padding=22)
+        self.health_tab = ttk.Frame(self.notebook, padding=22)
         self.wifi_tab = ttk.Frame(self.notebook, padding=22)
         self.devices_tab = ttk.Frame(self.notebook, padding=22)
         self.check_tab = ttk.Frame(self.notebook, padding=22)
         self.notebook.add(self.info_tab, text="My connection")
+        self.notebook.add(self.health_tab, text="Health")
         self.notebook.add(self.wifi_tab, text="Nearby Wi-Fi")
         self.notebook.add(self.devices_tab, text="Devices")
         self.notebook.add(self.check_tab, text="TCP checker")
+        self.info_rows = []
+        self.health_result = None
         self.build_info_tab()
+        self.build_health_tab()
         self.build_wifi_tab()
         self.build_devices_tab()
         self.build_check_tab()
@@ -118,7 +132,93 @@ class NetworkTool(tk.Tk):
         ttk.Label(frame, text=f"{caption}:", width=29).pack(side="left")
         value = ttk.Label(frame, text="Loading...", wraplength=380)
         value.pack(side="left", fill="x", expand=True)
+        self.info_rows.append((caption, value))
         return value
+
+    def build_health_tab(self):
+        ttk.Label(self.health_tab, text="Connection health", style="Heading.TLabel").pack(anchor="w", pady=(0, 8))
+        ttk.Label(self.health_tab, wraplength=640, text=(
+            f"Pings your router and a public address ({INTERNET_HOST}) four times each and looks up one "
+            "name, then says where a problem most likely is.")).pack(anchor="w", pady=(0, 12))
+        self.health_button = ttk.Button(self.health_tab, text="Run health check", command=self.start_health)
+        self.health_button.pack(anchor="w", pady=(0, 12))
+        self.health_rows = {}
+        for key, caption in (("gateway", "Router (default gateway)"), ("dns", "DNS servers"),
+                             ("router", "Router answers"), ("internet", "Internet answers"),
+                             ("lookup", "Name lookup")):
+            frame = ttk.Frame(self.health_tab)
+            frame.pack(fill="x", pady=4)
+            ttk.Label(frame, text=f"{caption}:", width=29).pack(side="left")
+            mark = ttk.Label(frame, text="", width=2)
+            mark.pack(side="left")
+            value = ttk.Label(frame, text="-", wraplength=360)
+            value.pack(side="left", fill="x", expand=True)
+            self.health_rows[key] = (mark, value)
+        self.health_verdict = ttk.Label(self.health_tab, text="", wraplength=640, font=("Segoe UI", 11, "bold"))
+        self.health_verdict.pack(anchor="w", pady=(14, 0))
+
+        ttk.Separator(self.health_tab).pack(fill="x", pady=16)
+        ttk.Label(self.health_tab, wraplength=640, style="Muted.TLabel", text=(
+            "Report: everything the app has found so far, as text, for your notes or a help request. "
+            "It can include your network name and device addresses.")).pack(anchor="w")
+        report_row = ttk.Frame(self.health_tab)
+        report_row.pack(fill="x", pady=(10, 0))
+        ttk.Button(report_row, text="Copy report", command=self.copy_report).pack(side="left")
+        ttk.Button(report_row, text="Save report...", command=self.save_report).pack(side="left", padx=10)
+        self.include_macs = tk.BooleanVar(value=False)
+        ttk.Checkbutton(report_row, text="Include MAC addresses", variable=self.include_macs).pack(side="left", padx=6)
+        self.report_status = ttk.Label(self.health_tab, text="", style="Muted.TLabel")
+        self.report_status.pack(anchor="w", pady=(8, 0))
+
+    def start_health(self):
+        self.health_button.configure(state="disabled")
+        self.health_verdict.configure(text="Checking... (about 5 to 10 seconds)")
+        threading.Thread(target=self.health_worker, daemon=True).start()
+
+    def health_worker(self):
+        self.worker_results.put(("health", run_checks(primary_ipv4(), default_gateway(users_os), users_os)))
+
+    def show_health(self, result):
+        self.health_result = result
+        gateway_mark, gateway_value = self.health_rows["gateway"]
+        gateway_mark.configure(text="")
+        gateway_value.configure(text=result["gateway"] or "None found")
+        dns_mark, dns_value = self.health_rows["dns"]
+        dns_mark.configure(text="")
+        dns_value.configure(text=", ".join(result["dns"]) or "Unknown")
+        for key in ("router", "internet", "lookup"):
+            rating, words = result[key]
+            symbol, colour = RATING_STYLE[rating]
+            mark, value = self.health_rows[key]
+            mark.configure(text=symbol, foreground=colour)
+            value.configure(text=words)
+        self.health_verdict.configure(text=result["verdict"])
+        self.health_button.configure(state="normal")
+
+    def current_report(self):
+        info = [(caption, label.cget("text")) for caption, label in self.info_rows]
+        tcp = self.output.get("1.0", "end").strip()
+        return build_report(info=info, health=self.health_result, networks=self.wifi_networks,
+                            devices=self.devices_found, tcp=tcp or None, include_macs=self.include_macs.get())
+
+    def copy_report(self):
+        self.clipboard_clear()
+        self.clipboard_append(self.current_report())
+        self.report_status.configure(text="Report copied to the clipboard.")
+
+    def save_report(self):
+        path = filedialog.asksaveasfilename(parent=self, title="Save report", defaultextension=".txt",
+                                            initialfile="network-report.txt",
+                                            filetypes=[("Text files", "*.txt"), ("All files", "*.*")])
+        if not path:
+            return
+        try:
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(self.current_report())
+        except OSError as exc:
+            messagebox.showerror("Save report", f"Couldn't save the report: {exc}")
+            return
+        self.report_status.configure(text=f"Saved to {path}")
 
     def build_wifi_tab(self):
         ttk.Label(self.wifi_tab, text="Nearby Wi-Fi networks", style="Heading.TLabel").pack(anchor="w", pady=(0, 8))
@@ -369,6 +469,8 @@ class NetworkTool(tk.Tk):
                     self.security_value.configure(text=wifi.get("security") or "Unavailable")
                     self.link_value.configure(text=wifi.get("link") or "Unavailable")
                     self.refresh_button.configure(state="normal")
+                elif result[0] == "health":
+                    self.show_health(result[1])
                 elif result[0] == "sweep":
                     self.devices_status.configure(text=f"Sweeping... {result[1]} of {result[2]} addresses")
                 elif result[0] == "devices":
